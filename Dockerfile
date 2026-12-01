@@ -17,7 +17,7 @@ RUN RUSTFLAGS='-C target-feature=+crt-static' cargo build --release --locked
 
 FROM ghcr.io/greboid/dockerbase/root:1.20261105.0
 
-COPY --from=builder /app/main /usr/libexec/adze.real
+COPY --from=builder /app/main /usr/libexec/secret-env/adze
 COPY --from=secret-env /src/target/release/secret-env /adze
 COPY secret-env.conf /etc/secret-env/adze.conf
 CMD ["/adze"]
