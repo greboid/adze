@@ -42,6 +42,39 @@ func TestFindComposeProjects_MatchingContainer(t *testing.T) {
 	}
 }
 
+func TestFindComposeProjects_ListedByID(t *testing.T) {
+	summary := func(id string) container.Summary {
+		return container.Summary{
+			ID:    id,
+			Image: "sha256:85b4344992d7",
+			Labels: map[string]string{
+				api.ProjectLabel:    id,
+				api.WorkingDirLabel: "/opt/" + id,
+			},
+		}
+	}
+	created := func(image string) container.InspectResponse {
+		return container.InspectResponse{Config: &container.Config{Image: image}}
+	}
+	lister := &mockContainerLister{
+		containers: []container.Summary{summary("gone"), summary("match"), summary("other"), summary("tag")},
+		mockContainerInspector: mockContainerInspector{containers: map[string]container.InspectResponse{
+			"match": created("registry.example.com/myapp"),
+			"other": created("registry.example.com/other"),
+			"tag":   created("registry.example.com/myapp:dev"),
+		}},
+	}
+
+	u := NewUpdater(nil, lister, nil, NoopNotifier{}, false)
+	projects, err := u.findComposeProjects(context.Background(), "registry.example.com/myapp", "latest")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(projects) != 1 || projects[0].ProjectName != "match" {
+		t.Errorf("expected only project %q, got %+v", "match", projects)
+	}
+}
+
 func TestFindComposeProjects_NoMatch(t *testing.T) {
 	lister := &mockContainerLister{
 		containers: []container.Summary{

@@ -8,6 +8,7 @@ import (
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -116,6 +117,7 @@ func (u *Updater) findComposeProjects(ctx context.Context, image string, tag str
 	var projects []ComposeProject
 
 	for _, c := range containers.Items {
+		c.Image = u.imageRef(ctx, c)
 		if normalizeImage(c.Image) != normalizeImage(image) {
 			slog.Debug("skipping container, image mismatch", "container", c.Names, "container_image", normalizeImage(c.Image), "target_image", normalizeImage(image))
 			continue
@@ -163,6 +165,21 @@ func (u *Updater) findComposeProjects(ctx context.Context, image string, tag str
 	}
 
 	return projects, nil
+}
+
+func (u *Updater) imageRef(ctx context.Context, c container.Summary) string {
+	if !strings.HasPrefix(c.Image, "sha256:") {
+		return c.Image
+	}
+	res, err := u.dockerClient.ContainerInspect(ctx, c.ID, client.ContainerInspectOptions{})
+	if err != nil {
+		slog.Warn("failed to look up container image", "container", c.Names, "error", err)
+		return c.Image
+	}
+	if res.Container.Config == nil || res.Container.Config.Image == "" {
+		return c.Image
+	}
+	return res.Container.Config.Image
 }
 
 func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image string, tag string) error {

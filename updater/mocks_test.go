@@ -12,6 +12,7 @@ import (
 )
 
 type mockContainerLister struct {
+	mockContainerInspector
 	containers []container.Summary
 	err        error
 }

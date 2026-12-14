@@ -11,6 +11,7 @@ import (
 )
 
 type ContainerLister interface {
+	ContainerInspector
 	ContainerList(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error)
 }
 
