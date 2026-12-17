@@ -3,7 +3,7 @@ module github.com/greboid/adze
 go 1.27.0
 
 require (
-	github.com/compose-spec/compose-go/v2 v2.17.0
+	github.com/compose-spec/compose-go/v2 v2.18.0
 	github.com/csmith/envflag/v2 v2.0.0
 	github.com/csmith/slogflags v1.2.0
 	github.com/docker/cli v29.9.3+incompatible
