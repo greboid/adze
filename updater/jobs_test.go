@@ -117,8 +117,8 @@ func TestHandleUpdate_JobInUpdatedProject(t *testing.T) {
 	if !runner.called.Load() {
 		t.Fatal("expected Up to be called")
 	}
-	if len(runner.pulled) != 0 {
-		t.Error("expected no separate pull for a project already updated")
+	if len(runner.pulled) != 1 {
+		t.Errorf("pulled %d times, want once for a project already updated", len(runner.pulled))
 	}
 	if len(runner.project.Jobs) != 0 {
 		t.Error("expected no jobs to be registered by Up")

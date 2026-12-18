@@ -160,7 +160,7 @@ func (u *Updater) findJobProjects(ctx context.Context, image string, tag string)
 	return projects, nil
 }
 
-func (u *Updater) updateJobs(ctx context.Context, image string, tag string, updated map[string]bool) (found bool, errs []error) {
+func (u *Updater) updateJobs(ctx context.Context, image string, tag string, previous string, updated map[string]bool) (found bool, errs []error) {
 	projects, err := u.findJobProjects(ctx, image, tag)
 	if err != nil {
 		return false, []error{err}
@@ -172,7 +172,7 @@ func (u *Updater) updateJobs(ctx context.Context, image string, tag string, upda
 		jobs := proj.ServiceNames()
 		slog.Info("pulling image for jobs", "project", proj.Name, "jobs", jobs, "image", image, "tag", tag)
 		u.notifier.NotifyPending(ctx, image, proj.Name, proj.WorkingDir)
-		err := u.composeService.Pull(ctx, proj, api.PullOptions{})
+		err := u.pull(ctx, proj, previous)
 		u.notifier.NotifyResult(ctx, image, proj.Name, proj.WorkingDir, err)
 		if err != nil {
 			slog.Error("failed to pull image for jobs", "project", proj.Name, "jobs", jobs, "image", image, "tag", tag, "error", err)

@@ -2,8 +2,10 @@ package updater
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
@@ -14,6 +16,8 @@ import (
 
 const excludeLabel = "com.greboid.adze.excluded"
 const includeLabel = "com.greboid.adze.included"
+
+var errNotRunning = errors.New("stopped before it could be updated")
 
 func NewUpdater(composeService ComposeRunner, dockerClient ContainerLister, projectLoader ProjectLoader, notifier Notifier, includeOnly bool, opts ...Option) *Updater {
 	o := newOptions(opts)
@@ -26,6 +30,8 @@ func NewUpdater(composeService ComposeRunner, dockerClient ContainerLister, proj
 		includeOnly:    includeOnly,
 		self:           o.self,
 		jobLister:      o.jobLister,
+		rollbackRepo:   o.rollbackRepo,
+		images:         o.images,
 	}
 }
 
@@ -35,18 +41,29 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		return fmt.Errorf("finding compose projects: %w", err)
 	}
 
+	// Read once, as projects sharing the image would otherwise see it already replaced.
+	previous, err := u.imageID(ctx, normalizeImage(image)+":"+normalizeTag(tag))
+	if err != nil {
+		return err
+	}
+
 	updated := make(map[string]bool)
 	var errs []error
 	for _, proj := range projects {
 		if !proj.OnlySelf {
-			updated[proj.ProjectName] = true
 			slog.Info("updating compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "config", proj.ConfigFiles)
 			u.notifier.NotifyPending(ctx, image, proj.ProjectName, proj.WorkingDir)
-			if err := u.updateProject(ctx, proj, image, tag); err != nil {
+			err := u.updateProject(ctx, proj, image, tag, previous)
+			updated[proj.ProjectName] = !errors.Is(err, errNotRunning)
+			switch {
+			case errors.Is(err, errNotRunning):
+				slog.Info("skipped compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "reason", err)
+				u.notifier.NotifySkipped(ctx, image, proj.ProjectName, proj.WorkingDir, err.Error())
+			case err != nil:
 				slog.Error("failed to update project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "error", err)
 				u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, err)
 				errs = append(errs, &ProjectUpdateError{Project: proj.ProjectName, Err: err})
-			} else {
+			default:
 				slog.Info("updated compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag)
 				u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, nil)
 			}
@@ -57,7 +74,7 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		}
 	}
 
-	foundJobs, jobErrs := u.updateJobs(ctx, image, tag, updated)
+	foundJobs, jobErrs := u.updateJobs(ctx, image, tag, previous, updated)
 	errs = append(errs, jobErrs...)
 
 	if len(errs) > 0 {
@@ -69,7 +86,7 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 	return nil
 }
 
-func (u *Updater) runUp(ctx context.Context, projectName string, workingDir string, configFiles []string) error {
+func (u *Updater) runUp(ctx context.Context, projectName string, workingDir string, configFiles []string, image string, tag string, previous string) error {
 	project, err := u.projectLoader.LoadProject(ctx, workingDir, configFiles)
 	if err != nil {
 		return fmt.Errorf("loading project: %w", err)
@@ -81,8 +98,19 @@ func (u *Updater) runUp(ctx context.Context, projectName string, workingDir stri
 
 	slog.Debug("loaded compose project", "project", project.Name, "services", len(project.Services))
 
+	// Other services keep their images, which may have been rolled back.
+	pull := &composetypes.Project{
+		Name:        projectName,
+		WorkingDir:  project.WorkingDir,
+		Environment: project.Environment,
+		Services:    composetypes.Services{},
+	}
 	for name, svc := range project.Services {
-		svc.PullPolicy = "always"
+		if sameImage(image, tag, svc.Image) {
+			svc.PullPolicy = composetypes.PullPolicyAlways
+			pull.Services[name] = svc
+			svc.PullPolicy = composetypes.PullPolicyMissing
+		}
 		svc.CustomLabels = composetypes.Labels{
 			api.ProjectLabel:     project.Name,
 			api.ServiceLabel:     name,
@@ -92,6 +120,12 @@ func (u *Updater) runUp(ctx context.Context, projectName string, workingDir stri
 			api.OneoffLabel:      "False",
 		}
 		project.Services[name] = svc
+	}
+
+	if len(pull.Services) > 0 {
+		if err := u.pull(ctx, pull, previous); err != nil {
+			return fmt.Errorf("pulling images: %w", err)
+		}
 	}
 
 	project.DisabledJobs = project.AllJobs()
@@ -200,7 +234,7 @@ func (u *Updater) imageRef(ctx context.Context, c container.Summary) string {
 	return res.Container.Config.Image
 }
 
-func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image string, tag string) error {
+func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image string, tag string, previous string) error {
 	var files []string
 	if proj.ConfigFiles != "" {
 		files = strings.Split(proj.ConfigFiles, ",")
@@ -218,7 +252,16 @@ func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image 
 		}
 	}
 
-	if err := u.runUp(ctx, proj.ProjectName, proj.WorkingDir, files); err != nil {
+	// It may have been stopped or moved to another host while waiting for the lock.
+	running, err := u.findComposeProjects(ctx, image, tag)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(running, func(p ComposeProject) bool { return p.ProjectName == proj.ProjectName && !p.OnlySelf }) {
+		return errNotRunning
+	}
+
+	if err := u.runUp(ctx, proj.ProjectName, proj.WorkingDir, files, image, tag, previous); err != nil {
 		return fmt.Errorf("up failed: %w", err)
 	}
 

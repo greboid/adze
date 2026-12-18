@@ -42,6 +42,7 @@ func run() error {
 	webhookSecret := flag.String("webhook-secret", "", "secret for signing outgoing notification webhooks")
 	includeOnly := flag.Bool("include-only", false, "only update containers/services with the include label")
 	lockDirs := flag.Bool("lock-dirs", true, "hold an exclusive flock on a compose project's directory while updating it")
+	rollbackRepo := flag.String("rollback-repo", "", "local image repository to tag replaced images in, so they can be rolled back to (empty keeps none)")
 	printDangerEndpoints := flag.Bool("print-danger-endpoints", false, "print the unauthenticated webhook endpoint paths and exit")
 
 	envflag.Parse()
@@ -75,7 +76,7 @@ func run() error {
 		notifier = updater.NewWebhookNotifier(*webhookURL, *webhookSecret)
 	}
 
-	imageUpdater, err := updater.NewFromEnv(context.Background(), notifier, *includeOnly, updater.WithDirLocking(*lockDirs))
+	imageUpdater, err := updater.NewFromEnv(context.Background(), notifier, *includeOnly, *rollbackRepo, updater.WithDirLocking(*lockDirs))
 	if err != nil {
 		return err
 	}

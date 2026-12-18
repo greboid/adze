@@ -30,3 +30,8 @@ func normalizeTag(tag string) string {
 	}
 	return tag
 }
+
+func sameImage(image string, tag string, candidate string) bool {
+	return normalizeImage(candidate) == normalizeImage(image) &&
+		normalizeTag(extractImageTag(candidate)) == normalizeTag(tag)
+}

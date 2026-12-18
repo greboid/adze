@@ -89,6 +89,8 @@ type Updater struct {
 	lockDirs       bool
 	self           *Self
 	jobLister      JobLister
+	rollbackRepo   string
+	images         ImageTagger
 }
 
 type ComposeProject struct {
@@ -132,9 +134,11 @@ func (e *UpdateErrors) Unwrap() []error {
 type Option func(*options)
 
 type options struct {
-	lockDirs  bool
-	self      *Self
-	jobLister JobLister
+	lockDirs     bool
+	self         *Self
+	jobLister    JobLister
+	rollbackRepo string
+	images       ImageTagger
 }
 
 func newOptions(opts []Option) options {

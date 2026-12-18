@@ -18,11 +18,29 @@ Works with Forgejo, Docker Hub and docker "distribution" based registry webhooks
 | `-webhook-secret`   | `WEBHOOK_SECRET`   | ` `             | `N`      | Secret for signing outgoing notification webhooks                                          |
 | `-include-only`     | `INCLUDE_ONLY`     | `false`         | `N`      | Only update containers/services with the include label                                    |
 | `-lock-dirs`       | `LOCK_DIRS`        | `true`          | `N`      | Hold an exclusive `flock` on a Compose project's directory while updating it               |
+| `-rollback-repo`    | `ROLLBACK_REPO`    | ` `             | `N`      | Local image repository to tag replaced images in; empty keeps none                         |
 | `-print-danger-endpoints` | `PRINT_DANGER_ENDPOINTS` | `false` | `N` | Print the unauthenticated endpoint paths and exit                                    |
 
 ### Directory locking
 
 By default adze takes an exclusive `flock` on each Compose project's working directory before running `up`, and waits until the lock is free. Other tools that take the same lock (such as Drover) will not run Compose for that project at the same time. Set `-lock-dirs=false` (or `LOCK_DIRS=false`) to disable this. For locking to work, project directories must be mounted into the adze container at the same path as on the host; if a project's directory does not exist in the container, adze logs a warning and updates it without a lock.
+
+Once it has the lock, adze checks that the project is still running, and sends a `skipped` notification if it was stopped or removed in the meantime.
+
+### What is updated
+
+Only the services using the updated image are pulled. Other services in the project keep the images they have, and are recreated only if their configuration changed.
+
+### Keeping replaced images
+
+With `-rollback-repo` (or `ROLLBACK_REPO`) set, adze tags each image a Compose update replaces as `<repo>:<project>.<hash>`, where the hash is the first 12 hex digits of the SHA-256 of the image name in the Compose file. Only the last replaced image is kept. To go back to it:
+
+```
+docker tag <repo>:<project>.<hash> <image name>
+docker compose up -d --pull never
+```
+
+With `ROLLBACK_REPO=drover-rollback`, `drover stack STACK rollback` uses these images. The next push of the image updates it again. This does not apply to Swarm services.
 
 ### Unauthenticated endpoints 
 

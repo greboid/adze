@@ -32,7 +32,7 @@ func newSlogWriter(stream string) io.Writer {
 
 // NewFromEnv connects to docker using the standard environment variables and docker config,
 // and returns a compose or swarm updater depending on how the daemon is configured.
-func NewFromEnv(ctx context.Context, notifier Notifier, includeOnly bool, opts ...Option) (ImageUpdater, error) {
+func NewFromEnv(ctx context.Context, notifier Notifier, includeOnly bool, rollbackRepo string, opts ...Option) (ImageUpdater, error) {
 	clientOpts := cliflags.NewClientOptions()
 	if fi, err := os.Stat(config.Dir()); err == nil && fi.IsDir() {
 		clientOpts.ConfigDir = config.Dir()
@@ -58,6 +58,7 @@ func NewFromEnv(ctx context.Context, notifier Notifier, includeOnly bool, opts .
 		return nil, fmt.Errorf("creating docker client: %w", err)
 	}
 
+	opts = append(opts, WithRollback(rollbackRepo, dockerClient))
 	return New(ctx, dockerClient, composeService, notifier, includeOnly, opts...)
 }
 
@@ -86,7 +87,7 @@ func New(ctx context.Context, dockerClient *client.Client, composeService Compos
 		opts = append(opts, WithSelf(self))
 	}
 
-	slog.Info("configuration", "docker", "compose", "selection", mode, "lock_dirs", newOptions(opts).lockDirs)
+	slog.Info("configuration", "docker", "compose", "selection", mode, "lock_dirs", newOptions(opts).lockDirs, "rollback_repo", newOptions(opts).rollbackRepo)
 	opts = append(opts, WithJobLister(EngineJobLister{engine: dockerClient}))
 	return NewUpdater(composeService, dockerClient, ComposeProjectLoader{}, notifier, includeOnly, opts...), nil
 }

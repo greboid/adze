@@ -258,7 +258,8 @@ func TestHandleUpdate_WithProject(t *testing.T) {
 	loader := &mockProjectLoader{
 		project: &composetypes.Project{
 			Services: composetypes.Services{
-				"web": {Name: "web"},
+				"web": {Name: "web", ContainerSpec: composetypes.ContainerSpec{Image: "myapp"}},
+				"db":  {Name: "db", ContainerSpec: composetypes.ContainerSpec{Image: "postgres"}},
 			},
 		},
 	}
@@ -273,8 +274,13 @@ func TestHandleUpdate_WithProject(t *testing.T) {
 	if !up.called.Load() {
 		t.Error("expected Up to be called")
 	}
-	if up.project.Services["web"].PullPolicy != "always" {
-		t.Error("expected PullPolicy to be set to 'always'")
+	if len(up.pulled) != 1 || len(up.pulled[0].Services) != 1 || up.pulled[0].Services["web"].PullPolicy != "always" {
+		t.Errorf("expected only web to be pulled, got %v", up.pulled)
+	}
+	for name, s := range up.project.Services {
+		if s.PullPolicy == "always" {
+			t.Errorf("expected Up not to pull %s", name)
+		}
 	}
 }
 
