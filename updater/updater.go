@@ -15,7 +15,7 @@ import (
 const excludeLabel = "com.greboid.adze.excluded"
 const includeLabel = "com.greboid.adze.included"
 
-func NewUpdater(composeService ComposeUpRunner, dockerClient ContainerLister, projectLoader ProjectLoader, notifier Notifier, includeOnly bool, opts ...Option) *Updater {
+func NewUpdater(composeService ComposeRunner, dockerClient ContainerLister, projectLoader ProjectLoader, notifier Notifier, includeOnly bool, opts ...Option) *Updater {
 	o := newOptions(opts)
 	return &Updater{
 		lockDirs:       o.lockDirs,
@@ -25,6 +25,7 @@ func NewUpdater(composeService ComposeUpRunner, dockerClient ContainerLister, pr
 		notifier:       notifier,
 		includeOnly:    includeOnly,
 		self:           o.self,
+		jobLister:      o.jobLister,
 	}
 }
 
@@ -34,14 +35,11 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		return fmt.Errorf("finding compose projects: %w", err)
 	}
 
-	if len(projects) == 0 {
-		slog.Info("no compose projects found", "image", image, "tag", tag)
-		return nil
-	}
-
+	updated := make(map[string]bool)
 	var errs []error
 	for _, proj := range projects {
 		if !proj.OnlySelf {
+			updated[proj.ProjectName] = true
 			slog.Info("updating compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "config", proj.ConfigFiles)
 			u.notifier.NotifyPending(ctx, image, proj.ProjectName, proj.WorkingDir)
 			if err := u.updateProject(ctx, proj, image, tag); err != nil {
@@ -58,8 +56,15 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 			u.notifier.NotifySkipped(ctx, image, proj.ProjectName, proj.WorkingDir, fmt.Sprintf("service %s is adze itself and must be updated manually", u.self.Service))
 		}
 	}
+
+	foundJobs, jobErrs := u.updateJobs(ctx, image, tag, updated)
+	errs = append(errs, jobErrs...)
+
 	if len(errs) > 0 {
 		return &UpdateErrors{Errors: errs}
+	}
+	if len(projects) == 0 && !foundJobs {
+		slog.Info("no compose projects found", "image", image, "tag", tag)
 	}
 	return nil
 }
@@ -89,6 +94,9 @@ func (u *Updater) runUp(ctx context.Context, projectName string, workingDir stri
 		project.Services[name] = svc
 	}
 
+	project.DisabledJobs = project.AllJobs()
+	project.Jobs = nil
+
 	err = u.composeService.Up(ctx, project, api.UpOptions{
 		Create: api.CreateOptions{
 			RemoveOrphans: true,
@@ -117,22 +125,11 @@ func (u *Updater) findComposeProjects(ctx context.Context, image string, tag str
 	var projects []ComposeProject
 
 	for _, c := range containers.Items {
-		c.Image = u.imageRef(ctx, c)
-		if normalizeImage(c.Image) != normalizeImage(image) {
-			slog.Debug("skipping container, image mismatch", "container", c.Names, "container_image", normalizeImage(c.Image), "target_image", normalizeImage(image))
+		if _, isJob := c.Labels[jobContainerLabel]; isJob {
+			slog.Debug("skipping container, belongs to a job", "container", c.Names)
 			continue
 		}
-		if normalizeTag(extractImageTag(c.Image)) != normalizeTag(tag) {
-			slog.Debug("skipping container, tag mismatch", "container", c.Names, "container_tag", normalizeTag(extractImageTag(c.Image)), "target_tag", normalizeTag(tag))
-			continue
-		}
-		if u.includeOnly {
-			if _, included := c.Labels[includeLabel]; !included {
-				slog.Debug("skipping container, not included", "container", c.Names)
-				continue
-			}
-		} else if _, excluded := c.Labels[excludeLabel]; excluded {
-			slog.Debug("skipping container, excluded", "container", c.Names)
+		if !u.matches(image, tag, u.imageRef(ctx, c), c.Labels, "container", c.Names) {
 			continue
 		}
 		workingDir := c.Labels[api.WorkingDirLabel]
@@ -165,6 +162,27 @@ func (u *Updater) findComposeProjects(ctx context.Context, image string, tag str
 	}
 
 	return projects, nil
+}
+
+func (u *Updater) matches(image string, tag string, candidate string, labels map[string]string, kind string, name any) bool {
+	if normalizeImage(candidate) != normalizeImage(image) {
+		slog.Debug("skipping "+kind+", image mismatch", kind, name, kind+"_image", normalizeImage(candidate), "target_image", normalizeImage(image))
+		return false
+	}
+	if normalizeTag(extractImageTag(candidate)) != normalizeTag(tag) {
+		slog.Debug("skipping "+kind+", tag mismatch", kind, name, kind+"_tag", normalizeTag(extractImageTag(candidate)), "target_tag", normalizeTag(tag))
+		return false
+	}
+	if u.includeOnly {
+		if _, included := labels[includeLabel]; !included {
+			slog.Debug("skipping "+kind+", not included", kind, name)
+			return false
+		}
+	} else if _, excluded := labels[excludeLabel]; excluded {
+		slog.Debug("skipping "+kind+", excluded", kind, name)
+		return false
+	}
+	return true
 }
 
 func (u *Updater) imageRef(ctx context.Context, c container.Summary) string {

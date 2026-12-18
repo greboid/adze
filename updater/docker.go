@@ -62,7 +62,7 @@ func NewFromEnv(ctx context.Context, notifier Notifier, includeOnly bool, opts .
 }
 
 // New returns a swarm updater if the docker daemon is a swarm manager, or a compose updater otherwise.
-func New(ctx context.Context, dockerClient *client.Client, composeService ComposeUpRunner, notifier Notifier, includeOnly bool, opts ...Option) (ImageUpdater, error) {
+func New(ctx context.Context, dockerClient *client.Client, composeService ComposeRunner, notifier Notifier, includeOnly bool, opts ...Option) (ImageUpdater, error) {
 	result, err := dockerClient.Info(ctx, client.InfoOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("getting docker info: %w", err)
@@ -87,5 +87,6 @@ func New(ctx context.Context, dockerClient *client.Client, composeService Compos
 	}
 
 	slog.Info("configuration", "docker", "compose", "selection", mode, "lock_dirs", newOptions(opts).lockDirs)
+	opts = append(opts, WithJobLister(EngineJobLister{engine: dockerClient}))
 	return NewUpdater(composeService, dockerClient, ComposeProjectLoader{}, notifier, includeOnly, opts...), nil
 }

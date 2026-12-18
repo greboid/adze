@@ -15,8 +15,9 @@ type ContainerLister interface {
 	ContainerList(ctx context.Context, opts client.ContainerListOptions) (client.ContainerListResult, error)
 }
 
-type ComposeUpRunner interface {
+type ComposeRunner interface {
 	Up(ctx context.Context, project *composetypes.Project, options api.UpOptions) error
+	Pull(ctx context.Context, project *composetypes.Project, options api.PullOptions) error
 }
 
 type ProjectLoader interface {
@@ -80,13 +81,14 @@ type ImageUpdater interface {
 }
 
 type Updater struct {
-	composeService ComposeUpRunner
+	composeService ComposeRunner
 	dockerClient   ContainerLister
 	projectLoader  ProjectLoader
 	notifier       Notifier
 	includeOnly    bool
 	lockDirs       bool
 	self           *Self
+	jobLister      JobLister
 }
 
 type ComposeProject struct {
@@ -130,8 +132,9 @@ func (e *UpdateErrors) Unwrap() []error {
 type Option func(*options)
 
 type options struct {
-	lockDirs bool
-	self     *Self
+	lockDirs  bool
+	self      *Self
+	jobLister JobLister
 }
 
 func newOptions(opts []Option) options {
@@ -149,4 +152,8 @@ func WithDirLocking(enabled bool) Option {
 
 func WithSelf(self Self) Option {
 	return func(o *options) { o.self = &self }
+}
+
+func WithJobLister(l JobLister) Option {
+	return func(o *options) { o.jobLister = l }
 }

@@ -27,6 +27,13 @@ type mockComposeUpRunner struct {
 	options api.UpOptions
 	err     error
 	onUp    func()
+	pulled  []*composetypes.Project
+	pullErr error
+}
+
+func (m *mockComposeUpRunner) Pull(_ context.Context, project *composetypes.Project, _ api.PullOptions) error {
+	m.pulled = append(m.pulled, project)
+	return m.pullErr
 }
 
 func (m *mockComposeUpRunner) Up(_ context.Context, project *composetypes.Project, options api.UpOptions) error {
