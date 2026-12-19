@@ -6,7 +6,7 @@ RUN go mod download
 COPY . /app
 RUN CGO_ENABLED=0 go build -tags netgo,opusergo -a -trimpath -ldflags='-w -extldflags "-static" -buildid=' -o main .
 
-FROM alpine:3.25 AS secret-env
+FROM alpine:3.25.1 AS secret-env
 
 ARG SECRET_ENV_TAG="v0.2.0"
 
