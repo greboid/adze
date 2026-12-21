@@ -11,6 +11,9 @@ on:
     tags:
       - v*
 
+concurrency:
+  group: build-${{ github.ref }}
+
 jobs:
   test:
     runs-on: alpine
@@ -19,15 +22,9 @@ jobs:
       - uses: actions/toolkit/go-setup@master
       - uses: actions/toolkit/go-test@master
   container:
-    needs: test
-    runs-on: alpine
-    steps:
-      - uses: actions/toolkit/git-checkout@master
-      - uses: actions/toolkit/docker-login@master
-        with:
-          audience: u:1:52a7a0e8-e969-4e32-8f88-85e495b5cee5
-          ghcr: ${{ secrets.GHCR_TOKEN }}
-      - uses: actions/toolkit/docker-push@master
-        with:
-          ghcr: true
-          platforms: linux/amd64,linux/arm64
+    needs: [test]
+    enable-openid-connect: true
+    uses: actions/toolkit/.forgejo/workflows/docker-multiarch.yml@master
+    with:
+      ghcr: true
+    secrets: inherit
