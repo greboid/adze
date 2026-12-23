@@ -23,7 +23,7 @@ Works with Forgejo, Docker Hub and docker "distribution" based registry webhooks
 
 ### Directory locking
 
-By default adze takes an exclusive `flock` on each Compose project's working directory before running `up`, and waits until the lock is free. Other tools that take the same lock (such as Drover) will not run Compose for that project at the same time. Set `-lock-dirs=false` (or `LOCK_DIRS=false`) to disable this. For locking to work, project directories must be mounted into the adze container at the same path as on the host; if a project's directory does not exist in the container, adze logs a warning and updates it without a lock.
+By default adze takes an exclusive `flock` on each Compose project's working directory before running `up`. If the lock is not free within a minute, adze moves on and retries every minute. After 10 failed retries it sends a `skipped` notification, and the project is not updated until the image is next pushed. Pending retries are lost if adze restarts. Other tools that take the same lock (such as Drover) will not run Compose for that project at the same time. Set `-lock-dirs=false` (or `LOCK_DIRS=false`) to disable this. For locking to work, project directories must be mounted into the adze container at the same path as on the host; if a project's directory does not exist in the container, adze logs a warning and updates it without a lock.
 
 Once it has the lock, adze checks that the project is still running, and sends a `skipped` notification if it was stopped or removed in the meantime.
 

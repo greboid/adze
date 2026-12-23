@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/greboid/adze/updater"
 )
@@ -12,6 +13,7 @@ import (
 const (
 	signedQueueSize = 100
 	dangerQueueSize = 20
+	retryInterval   = time.Minute
 )
 
 func NewHandler(secrets []string, imageUpdater updater.ImageUpdater) *Handler {
@@ -33,6 +35,15 @@ func (h *Handler) Shutdown() {
 
 func (h *Handler) processUpdates() {
 	signed, danger := h.signed, h.danger
+
+	var retry <-chan time.Time
+	retrier, ok := h.updater.(updater.DeferredRetrier)
+	if ok {
+		ticker := time.NewTicker(retryInterval)
+		defer ticker.Stop()
+		retry = ticker.C
+	}
+
 	for signed != nil || danger != nil {
 		// Always take a signed request if one is waiting.
 		select {
@@ -59,6 +70,10 @@ func (h *Handler) processUpdates() {
 				continue
 			}
 			h.run(req)
+		case <-retry:
+			if err := retrier.RetryDeferred(); err != nil {
+				slog.Error("retrying deferred updates failed", "error", err)
+			}
 		}
 	}
 }

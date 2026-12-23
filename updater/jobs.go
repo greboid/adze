@@ -160,13 +160,13 @@ func (u *Updater) findJobProjects(ctx context.Context, image string, tag string)
 	return projects, nil
 }
 
-func (u *Updater) updateJobs(ctx context.Context, image string, tag string, previous string, updated map[string]bool) (found bool, errs []error) {
+func (u *Updater) updateJobs(ctx context.Context, image string, tag string, previous string, skip func(project string) bool) (found bool, errs []error) {
 	projects, err := u.findJobProjects(ctx, image, tag)
 	if err != nil {
 		return false, []error{err}
 	}
 	for _, proj := range projects {
-		if updated[proj.Name] {
+		if skip(proj.Name) {
 			continue
 		}
 		jobs := proj.ServiceNames()

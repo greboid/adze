@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -167,4 +168,27 @@ func TestHandler_SignedNotDedupedAgainstDanger(t *testing.T) {
 	if got[1] != "app" || got[2] != "app" {
 		t.Errorf("calls = %v, want signed and danger app updates both run", got)
 	}
+}
+
+type retryingUpdater struct {
+	blockingUpdater
+	retries int
+}
+
+func (u *retryingUpdater) RetryDeferred() error {
+	u.retries++
+	return nil
+}
+
+func TestHandler_RetriesDeferred(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		u := &retryingUpdater{}
+		h := NewHandler([]string{testSecret}, u)
+		time.Sleep(2*retryInterval + time.Second)
+		h.Shutdown()
+		synctest.Wait()
+		if u.retries != 2 {
+			t.Errorf("got %d retries, want 2", u.retries)
+		}
+	})
 }

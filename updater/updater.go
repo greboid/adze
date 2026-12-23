@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v5/pkg/api"
@@ -17,12 +18,16 @@ import (
 const excludeLabel = "com.greboid.adze.excluded"
 const includeLabel = "com.greboid.adze.included"
 
+const lockWait = time.Minute
+const maxLockRetries = 10
+
 var errNotRunning = errors.New("stopped before it could be updated")
 
 func NewUpdater(composeService ComposeRunner, dockerClient ContainerLister, projectLoader ProjectLoader, notifier Notifier, includeOnly bool, opts ...Option) *Updater {
 	o := newOptions(opts)
 	return &Updater{
 		lockDirs:       o.lockDirs,
+		lockWait:       lockWait,
 		composeService: composeService,
 		dockerClient:   dockerClient,
 		projectLoader:  projectLoader,
@@ -53,19 +58,24 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		if !proj.OnlySelf {
 			slog.Info("updating compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "config", proj.ConfigFiles)
 			u.notifier.NotifyPending(ctx, image, proj.ProjectName, proj.WorkingDir)
-			err := u.updateProject(ctx, proj, image, tag, previous)
+			upd := projectUpdate{ctx: ctx, project: proj, image: image, tag: tag, previous: previous}
+			wait := u.lockWait
+			if slices.ContainsFunc(u.deferred, func(d projectUpdate) bool { return d.project.WorkingDir == proj.WorkingDir }) {
+				wait = 0
+			}
+			if i := slices.IndexFunc(u.deferred, upd.replaces); i >= 0 {
+				// The image may have been pulled for another project since.
+				upd.previous = u.deferred[i].previous
+				u.deferred = slices.Delete(u.deferred, i, i+1)
+			}
+			err := u.applyUpdate(upd, wait)
 			updated[proj.ProjectName] = !errors.Is(err, errNotRunning)
 			switch {
-			case errors.Is(err, errNotRunning):
-				slog.Info("skipped compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "reason", err)
-				u.notifier.NotifySkipped(ctx, image, proj.ProjectName, proj.WorkingDir, err.Error())
-			case err != nil:
-				slog.Error("failed to update project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "error", err)
-				u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, err)
+			case errors.Is(err, errLocked):
+				slog.Warn("project directory is locked, will retry later", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag)
+				u.deferred = append(u.deferred, upd)
+			case err != nil && !errors.Is(err, errNotRunning):
 				errs = append(errs, &ProjectUpdateError{Project: proj.ProjectName, Err: err})
-			default:
-				slog.Info("updated compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag)
-				u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, nil)
 			}
 		}
 		if proj.SelfOutdated {
@@ -74,7 +84,7 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		}
 	}
 
-	foundJobs, jobErrs := u.updateJobs(ctx, image, tag, previous, updated)
+	foundJobs, jobErrs := u.updateJobs(ctx, image, tag, previous, func(project string) bool { return updated[project] })
 	errs = append(errs, jobErrs...)
 
 	if len(errs) > 0 {
@@ -84,6 +94,56 @@ func (u *Updater) HandleUpdate(ctx context.Context, image string, tag string) er
 		slog.Info("no compose projects found", "image", image, "tag", tag)
 	}
 	return nil
+}
+
+func (u *Updater) RetryDeferred() error {
+	deferred := u.deferred
+	u.deferred = nil
+	var errs []error
+	for _, upd := range deferred {
+		name := upd.project.ProjectName
+		err := u.applyUpdate(upd, 0)
+		switch {
+		case errors.Is(err, errLocked):
+			upd.retries++
+			if upd.retries >= maxLockRetries {
+				reason := fmt.Sprintf("project directory still locked after %d retries", upd.retries)
+				slog.Warn("skipped compose project", "project", name, "dir", upd.project.WorkingDir, "image", upd.image, "tag", upd.tag, "reason", reason)
+				u.notifier.NotifySkipped(upd.ctx, upd.image, name, upd.project.WorkingDir, reason)
+				continue
+			}
+			slog.Debug("project directory is still locked", "project", name, "dir", upd.project.WorkingDir, "image", upd.image, "tag", upd.tag, "retries", upd.retries)
+			u.deferred = append(u.deferred, upd)
+		case errors.Is(err, errNotRunning):
+			_, jobErrs := u.updateJobs(upd.ctx, upd.image, upd.tag, upd.previous, func(project string) bool { return project != name })
+			errs = append(errs, jobErrs...)
+		case err != nil:
+			errs = append(errs, &ProjectUpdateError{Project: name, Err: err})
+		}
+	}
+	if len(errs) > 0 {
+		return &UpdateErrors{Errors: errs}
+	}
+	return nil
+}
+
+// applyUpdate leaves reporting errLocked to the caller.
+func (u *Updater) applyUpdate(upd projectUpdate, wait time.Duration) error {
+	ctx, proj, image, tag := upd.ctx, upd.project, upd.image, upd.tag
+	err := u.updateProject(ctx, proj, image, tag, upd.previous, wait)
+	switch {
+	case errors.Is(err, errLocked):
+	case errors.Is(err, errNotRunning):
+		slog.Info("skipped compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "reason", err)
+		u.notifier.NotifySkipped(ctx, image, proj.ProjectName, proj.WorkingDir, err.Error())
+	case err != nil:
+		slog.Error("failed to update project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag, "error", err)
+		u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, err)
+	default:
+		slog.Info("updated compose project", "project", proj.ProjectName, "dir", proj.WorkingDir, "image", image, "tag", tag)
+		u.notifier.NotifyResult(ctx, image, proj.ProjectName, proj.WorkingDir, nil)
+	}
+	return err
 }
 
 func (u *Updater) runUp(ctx context.Context, projectName string, workingDir string, configFiles []string, image string, tag string, previous string) error {
@@ -234,14 +294,14 @@ func (u *Updater) imageRef(ctx context.Context, c container.Summary) string {
 	return res.Container.Config.Image
 }
 
-func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image string, tag string, previous string) error {
+func (u *Updater) updateProject(ctx context.Context, proj ComposeProject, image string, tag string, previous string, wait time.Duration) error {
 	var files []string
 	if proj.ConfigFiles != "" {
 		files = strings.Split(proj.ConfigFiles, ",")
 	}
 
 	if u.lockDirs {
-		lock, err := lockDir(ctx, proj.WorkingDir)
+		lock, err := lockDir(ctx, proj.WorkingDir, wait)
 		if err != nil {
 			return fmt.Errorf("locking %s: %w", proj.WorkingDir, err)
 		}

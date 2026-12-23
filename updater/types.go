@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	composetypes "github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v5/pkg/api"
@@ -80,6 +81,26 @@ type ImageUpdater interface {
 	HandleUpdate(ctx context.Context, image string, tag string) error
 }
 
+// RetryDeferred must not be called concurrently with HandleUpdate.
+type DeferredRetrier interface {
+	RetryDeferred() error
+}
+
+type projectUpdate struct {
+	ctx      context.Context // carries the Source
+	project  ComposeProject
+	image    string
+	tag      string
+	previous string
+	retries  int
+}
+
+func (p projectUpdate) replaces(other projectUpdate) bool {
+	return p.project.ProjectName == other.project.ProjectName &&
+		normalizeImage(p.image) == normalizeImage(other.image) &&
+		normalizeTag(p.tag) == normalizeTag(other.tag)
+}
+
 type Updater struct {
 	composeService ComposeRunner
 	dockerClient   ContainerLister
@@ -87,6 +108,8 @@ type Updater struct {
 	notifier       Notifier
 	includeOnly    bool
 	lockDirs       bool
+	lockWait       time.Duration
+	deferred       []projectUpdate
 	self           *Self
 	jobLister      JobLister
 	rollbackRepo   string
