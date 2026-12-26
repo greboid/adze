@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ func NewUpdater(composeService ComposeRunner, dockerClient ContainerLister, proj
 		jobLister:      o.jobLister,
 		rollbackRepo:   o.rollbackRepo,
 		images:         o.images,
+		keepLabels:     o.keepLabels,
 	}
 }
 
@@ -158,6 +160,11 @@ func (u *Updater) runUp(ctx context.Context, projectName string, workingDir stri
 
 	slog.Debug("loaded compose project", "project", project.Name, "services", len(project.Services))
 
+	kept, err := u.keptLabels(ctx, projectName)
+	if err != nil {
+		return err
+	}
+
 	// Other services keep their images, which may have been rolled back.
 	pull := &composetypes.Project{
 		Name:        projectName,
@@ -171,14 +178,16 @@ func (u *Updater) runUp(ctx context.Context, projectName string, workingDir stri
 			pull.Services[name] = svc
 			svc.PullPolicy = composetypes.PullPolicyMissing
 		}
-		svc.CustomLabels = composetypes.Labels{
+		svc.CustomLabels = composetypes.Labels{}
+		maps.Copy(svc.CustomLabels, kept[name])
+		maps.Copy(svc.CustomLabels, composetypes.Labels{
 			api.ProjectLabel:     project.Name,
 			api.ServiceLabel:     name,
 			api.VersionLabel:     api.ComposeVersion,
 			api.WorkingDirLabel:  project.WorkingDir,
 			api.ConfigFilesLabel: strings.Join(project.ComposeFiles, ","),
 			api.OneoffLabel:      "False",
-		}
+		})
 		project.Services[name] = svc
 	}
 

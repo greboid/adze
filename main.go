@@ -34,6 +34,14 @@ func version() string {
 	return info.Main.Version
 }
 
+func splitList(s string) []string {
+	items := strings.Split(s, ",")
+	for i := range items {
+		items[i] = strings.TrimSpace(items[i])
+	}
+	return slices.DeleteFunc(items, func(s string) bool { return s == "" })
+}
+
 func run() error {
 	addr := flag.String("addr", ":8080", "address to listen on")
 	secret := flag.String("secret", "", "shared secret(s) for webhook signatures, comma-separated (required)")
@@ -43,6 +51,7 @@ func run() error {
 	includeOnly := flag.Bool("include-only", false, "only update containers/services with the include label")
 	lockDirs := flag.Bool("lock-dirs", true, "hold an exclusive flock on a compose project's directory while updating it")
 	rollbackRepo := flag.String("rollback-repo", "", "local image repository to tag replaced images in, so they can be rolled back to (empty keeps none)")
+	keepLabels := flag.String("keep-labels", "", "container labels to copy from replaced containers to their replacements, comma-separated")
 	printDangerEndpoints := flag.Bool("print-danger-endpoints", false, "print the unauthenticated webhook endpoint paths and exit")
 
 	envflag.Parse()
@@ -51,13 +60,7 @@ func run() error {
 
 	slog.Info("starting adze", "version", version(), "addr", *addr)
 
-	secrets := strings.Split(*secret, ",")
-	for i := range secrets {
-		secrets[i] = strings.TrimSpace(secrets[i])
-	}
-	secrets = slices.DeleteFunc(secrets, func(s string) bool {
-		return s == ""
-	})
+	secrets := splitList(*secret)
 	if len(secrets) == 0 {
 		flag.Usage()
 		return fmt.Errorf("secret is required")
@@ -76,7 +79,7 @@ func run() error {
 		notifier = updater.NewWebhookNotifier(*webhookURL, *webhookSecret)
 	}
 
-	imageUpdater, err := updater.NewFromEnv(context.Background(), notifier, *includeOnly, *rollbackRepo, updater.WithDirLocking(*lockDirs))
+	imageUpdater, err := updater.NewFromEnv(context.Background(), notifier, *includeOnly, *rollbackRepo, updater.WithDirLocking(*lockDirs), updater.WithKeepLabels(splitList(*keepLabels)))
 	if err != nil {
 		return err
 	}

@@ -19,6 +19,7 @@ Works with Forgejo, Docker Hub and docker "distribution" based registry webhooks
 | `-include-only`     | `INCLUDE_ONLY`     | `false`         | `N`      | Only update containers/services with the include label                                    |
 | `-lock-dirs`       | `LOCK_DIRS`        | `true`          | `N`      | Hold an exclusive `flock` on a Compose project's directory while updating it               |
 | `-rollback-repo`    | `ROLLBACK_REPO`    | ` `             | `N`      | Local image repository to tag replaced images in; empty keeps none                         |
+| `-keep-labels`     | `KEEP_LABELS`      | ` `             | `N`      | Comma-separated container labels to copy to the containers that replace them               |
 | `-print-danger-endpoints` | `PRINT_DANGER_ENDPOINTS` | `false` | `N` | Print the unauthenticated endpoint paths and exit                                    |
 
 ### Directory locking
@@ -41,6 +42,12 @@ docker compose up -d --pull never
 ```
 
 With `ROLLBACK_REPO=drover-rollback`, `drover stack STACK rollback` uses these images. The next push of the image updates it again. This does not apply to Swarm services.
+
+### Keeping container labels
+
+Labels that another tool set on a container, rather than the Compose file, are lost when an update replaces it. Name them in `-keep-labels` (or `KEEP_LABELS`) to copy them to the new container. A label is not copied if the service's containers have different values for it. This does not apply to Swarm services.
+
+With `KEEP_LABELS=drover.secrets,drover.files`, Drover does not recreate a container after an update unless its secrets or mounted files changed.
 
 ### Unauthenticated endpoints 
 

@@ -114,6 +114,7 @@ type Updater struct {
 	jobLister      JobLister
 	rollbackRepo   string
 	images         ImageTagger
+	keepLabels     []string
 }
 
 type ComposeProject struct {
@@ -162,6 +163,7 @@ type options struct {
 	jobLister    JobLister
 	rollbackRepo string
 	images       ImageTagger
+	keepLabels   []string
 }
 
 func newOptions(opts []Option) options {
