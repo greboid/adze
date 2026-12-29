@@ -11,7 +11,7 @@ RUN go mod download
 COPY . /app
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -tags netgo,opusergo -a -trimpath -ldflags='-w -extldflags "-static" -buildid=' -o main .
 
-FROM --platform=${BUILDPLATFORM:-linux/amd64} rust:1.100.1-alpine3.25 AS secret-env
+FROM --platform=${BUILDPLATFORM:-linux/amd64} rust:1.101-alpine3.25 AS secret-env
 
 ARG TARGETARCH
 ARG SECRET_ENV_TAG="v0.2.0"
